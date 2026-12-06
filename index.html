@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Assignment Merger</title>
+<script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+    background: #ffffff;
+    margin: 0;
+    padding: 24px;
+    color: #000;
+  }
+  .app { max-width: 720px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p.sub { color: #555; margin: 0 0 20px; font-size: 14px; }
+
+  #drop {
+    border: 2px dashed #999;
+    border-radius: 12px;
+    padding: 40px 20px;
+    text-align: center;
+    background: #fff;
+    cursor: pointer;
+    transition: .15s;
+    color: #333;
+  }
+  #drop.over { border-color: #000; background: #f2f2f2; }
+  #drop strong { color: #000; }
+
+  ul#list { list-style: none; padding: 0; margin: 20px 0; }
+  li.item {
+    background: #fff;
+    border: 1px solid #ddd;
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: grab;
+  }
+  li.item.dragging { opacity: .5; }
+  li.item .num {
+    width: 26px; height: 26px; border-radius: 50%;
+    background: #000; color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 600; flex-shrink: 0;
+  }
+  li.item .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+  li.item .type { font-size: 12px; color: #777; flex-shrink: 0; }
+  li.item select {
+    font-size: 12px; padding: 4px 6px; border-radius: 6px;
+    border: 1px solid #ccc; background: #fff; flex-shrink: 0; color: #000;
+  }
+  li.item button {
+    background: none; border: none; color: #000; cursor: pointer;
+    font-size: 18px; padding: 4px 8px; flex-shrink: 0; line-height: 1;
+  }
+  li.item button:hover { background: #eee; border-radius: 6px; }
+
+  .actions { display: flex; gap: 10px; margin-top: 20px; }
+  button.main {
+    flex: 1; padding: 14px; border: none; border-radius: 10px;
+    background: #000; color: #fff; font-size: 15px; font-weight: 600;
+    cursor: pointer;
+  }
+  button.main:disabled { background: #aaa; cursor: not-allowed; }
+  button.main:hover:not(:disabled) { background: #222; }
+  button.ghost {
+    padding: 14px 18px; border: 1px solid #ccc; border-radius: 10px;
+    background: #fff; font-size: 15px; cursor: pointer; color: #000;
+  }
+  button.ghost:hover { background: #f2f2f2; }
+  #status { margin-top: 14px; font-size: 13px; color: #555; min-height: 18px; }
+
+  /* Modal */
+  .overlay {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.45);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    z-index: 100;
+  }
+  .overlay.open { display: flex; }
+  .modal {
+    background: #fff;
+    border-radius: 12px;
+    width: 100%;
+    max-width: 420px;
+    padding: 22px;
+    border: 1px solid #ddd;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.2);
+  }
+  .modal h2 { font-size: 16px; margin: 0 0 6px; }
+  .modal p { font-size: 13px; color: #555; margin: 0 0 14px; }
+  .modal input[type="text"] {
+    width: 100%;
+    padding: 11px 12px;
+    font-size: 14px;
+    border: 1px solid #ccc;
+    border-radius: 8px;
+    color: #000;
+    outline: none;
+  }
+  .modal input[type="text"]:focus { border-color: #000; }
+  .modal .row {
+    display: flex; gap: 10px; margin-top: 18px; justify-content: flex-end;
+  }
+  .modal button {
+    padding: 10px 16px; border-radius: 8px; font-size: 14px;
+    cursor: pointer; border: 1px solid #ccc; background: #fff; color: #000;
+  }
+  .modal button:hover { background: #f2f2f2; }
+  .modal button.primary {
+    background: #000; color: #fff; border-color: #000; font-weight: 600;
+  }
+  .modal button.primary:hover { background: #222; }
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>Assignment Merger</h1>
+  <p class="sub">Select any image file or pdf</p>
+
+  <div id="drop">
+    <p style="margin:0 0 6px">Drop files here, or <strong>click to browse</strong></p>
+    <small style="color:#777">PDFs, JPG, PNG, merged in the order below</small>
+    <input id="fileInput" type="file" multiple accept="application/pdf,image/*" hidden />
+  </div>
+
+  <ul id="list"></ul>
+
+  <div class="actions">
+    <button id="merge" class="main" disabled>Merge and Download</button>
+    <button id="clear" class="ghost">Clear</button>
+  </div>
+  <div id="status"></div>
+</div>
+
+<!-- Filename modal -->
+<div class="overlay" id="overlay">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <h2 id="modalTitle">Name your file</h2>
+    <p>It will be saved as a PDF. Extension added automatically.</p>
+    <input type="text" id="nameInput" placeholder="e.g. Assignment 1" autocomplete="off" />
+    <div class="row">
+      <button type="button" id="cancelBtn">Cancel</button>
+      <button type="button" id="okBtn" class="primary">Merge</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const { PDFDocument } = PDFLib;
+
+const drop      = document.getElementById('drop');
+const fileInput = document.getElementById('fileInput');
+const listEl    = document.getElementById('list');
+const mergeBtn  = document.getElementById('merge');
+const clearBtn  = document.getElementById('clear');
+const statusEl  = document.getElementById('status');
+
+const overlay   = document.getElementById('overlay');
+const nameInput = document.getElementById('nameInput');
+const okBtn     = document.getElementById('okBtn');
+const cancelBtn = document.getElementById('cancelBtn');
+
+let items = [];
+let idSeq = 1;
+let pendingResolve = null;
+
+function setStatus(msg) { statusEl.textContent = msg || ''; }
+
+function askFileName() {
+  return new Promise(resolve => {
+    pendingResolve = resolve;
+    nameInput.value = 'merged';
+    overlay.classList.add('open');
+    setTimeout(() => { nameInput.focus(); nameInput.select(); }, 30);
+  });
+}
+
+function closeModal(result) {
+  overlay.classList.remove('open');
+  if (pendingResolve) {
+    const r = pendingResolve;
+    pendingResolve = null;
+    r(result);
+  }
+}
+
+okBtn.addEventListener('click', () => {
+  let v = nameInput.value.trim() || 'merged';
+  if (!v.toLowerCase().endsWith('.pdf')) v += '.pdf';
+  closeModal(v);
+});
+cancelBtn.addEventListener('click', () => closeModal(null));
+overlay.addEventListener('click', e => {
+  if (e.target === overlay) closeModal(null);
+});
+nameInput.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); okBtn.click(); }
+  if (e.key === 'Escape') { e.preventDefault(); cancelBtn.click(); }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && overlay.classList.contains('open')) cancelBtn.click();
+});
+
+function refresh() {
+  listEl.innerHTML = '';
+  items.forEach((item, idx) => {
+    const li = document.createElement('li');
+    li.className = 'item';
+    li.draggable = true;
+    li.dataset.id = item.id;
+
+    const isImage = item.file.type.startsWith('image/');
+    const oriHtml = isImage
+      ? `<select data-id="${item.id}" class="ori">
+           <option value="auto" ${item.orientation==='auto'?'selected':''}>Fit page</option>
+           <option value="portrait" ${item.orientation==='portrait'?'selected':''}>Portrait</option>
+           <option value="landscape" ${item.orientation==='landscape'?'selected':''}>Landscape</option>
+         </select>`
+      : '';
+
+    li.innerHTML = `
+      <span class="num">${idx + 1}</span>
+      <span class="name">${escapeHtml(item.file.name)}</span>
+      <span class="type">${isImage ? 'IMG' : 'PDF'}</span>
+      ${oriHtml}
+      <button title="Remove" data-remove="${item.id}">x</button>
+    `;
+    listEl.appendChild(li);
+  });
+
+  mergeBtn.disabled = items.length === 0;
+
+  listEl.querySelectorAll('select.ori').forEach(sel => {
+    sel.addEventListener('change', e => {
+      const it = items.find(x => x.id == e.target.dataset.id);
+      if (it) it.orientation = e.target.value;
+    });
+  });
+
+  listEl.querySelectorAll('[data-remove]').forEach(btn => {
+    btn.addEventListener('click', e => {
+      const id = Number(e.target.dataset.remove);
+      items = items.filter(x => x.id !== id);
+      refresh();
+    });
+  });
+
+  listEl.querySelectorAll('li.item').forEach(li => {
+    li.addEventListener('dragstart', e => {
+      li.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', li.dataset.id);
+    });
+    li.addEventListener('dragend', () => li.classList.remove('dragging'));
+    li.addEventListener('dragover', e => {
+      e.preventDefault();
+      const dragging = listEl.querySelector('.dragging');
+      if (!dragging || dragging === li) return;
+      const rect = li.getBoundingClientRect();
+      const after = e.clientY > rect.top + rect.height / 2;
+      listEl.insertBefore(dragging, after ? li.nextSibling : li);
+    });
+    li.addEventListener('drop', e => {
+      e.preventDefault();
+      const order = [...listEl.querySelectorAll('li.item')].map(x => Number(x.dataset.id));
+      items = order.map(id => items.find(it => it.id === id));
+      refresh();
+    });
+  });
+}
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function addFiles(fileList) {
+  const added = [];
+  for (const f of fileList) {
+    const ok = f.type === 'application/pdf' || f.type.startsWith('image/');
+    if (!ok) continue;
+    items.push({ id: idSeq++, file: f, orientation: 'auto' });
+    added.push(f.name);
+  }
+  if (added.length) setStatus(`Added ${added.length} file(s).`);
+  else setStatus('No supported files (PDF, JPG, PNG only).');
+  refresh();
+}
+
+drop.addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', e => { addFiles(e.target.files); fileInput.value = ''; });
+
+['dragenter','dragover'].forEach(ev =>
+  drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave','drop'].forEach(ev =>
+  drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => {
+  if (e.dataTransfer.files?.length) addFiles(e.dataTransfer.files);
+});
+
+clearBtn.addEventListener('click', () => { items = []; setStatus(''); refresh(); });
+
+async function imageToPdfPage(file, orientation) {
+  const buf = await file.arrayBuffer();
+  const img = await loadImage(URL.createObjectURL(file));
+  const width = img.naturalWidth, height = img.naturalHeight;
+
+  let pageW = width, pageH = height;
+  if (orientation === 'portrait' && width > height) { pageW = height; pageH = width; }
+  if (orientation === 'landscape' && height > width) { pageW = height; pageH = width; }
+
+  const pdf = await PDFDocument.create();
+  const page = pdf.addPage([pageW, pageH]);
+
+  let embedded;
+  if (file.type === 'image/png') {
+    embedded = await pdf.embedPng(buf);
+  } else {
+    embedded = await pdf.embedJpg(buf);
+  }
+
+  const scale = Math.min(pageW / embedded.width, pageH / embedded.height);
+  const drawW = embedded.width * scale;
+  const drawH = embedded.height * scale;
+  page.drawImage(embedded, {
+    x: (pageW - drawW) / 2,
+    y: (pageH - drawH) / 2,
+    width: drawW,
+    height: drawH,
+  });
+
+  return pdf;
+}
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+}
+
+mergeBtn.addEventListener('click', async () => {
+  if (!items.length) return;
+
+  const fileName = await askFileName();
+  if (!fileName) return;
+
+  mergeBtn.disabled = true;
+  setStatus('Merging...');
+
+  try {
+    const merged = await PDFDocument.create();
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      setStatus(`Processing ${i + 1}/${items.length}: ${item.file.name}`);
+
+      if (item.file.type === 'application/pdf') {
+        const bytes = await item.file.arrayBuffer();
+        const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+        const pages = await merged.copyPages(src, src.getPageIndices());
+        pages.forEach(p => merged.addPage(p));
+      } else {
+        const one = await imageToPdfPage(item.file, item.orientation);
+        const pages = await merged.copyPages(one, one.getPageIndices());
+        pages.forEach(p => merged.addPage(p));
+      }
+    }
+
+    setStatus('Saving...');
+    const out = await merged.save();
+    const blob = new Blob([out], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+
+    setStatus(`Done, saved as "${fileName}".`);
+  } catch (err) {
+    console.error(err);
+    setStatus('Error: ' + (err.message || err));
+  } finally {
+    mergeBtn.disabled = items.length === 0;
+  }
+});
+
+refresh();
+</script>
+</body>
+</html>
